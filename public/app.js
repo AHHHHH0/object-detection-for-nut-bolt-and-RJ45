@@ -12,8 +12,9 @@ function lock() {
 }
 
 const palette = ["#ffb323","#35dca1","#6cc5ff","#e98cff","#ff8e79"];
+const classColors = { "rj-type-plug": 0, nut: 1, bolt: 2 };
 function color(label) {
-  const n = example[label] ?? Array.from(label).reduce((sum,c) => sum + c.codePointAt(0), 0) % palette.length;
+  const n = classColors[label] ?? Array.from(label).reduce((sum,c) => sum + c.codePointAt(0), 0) % palette.length;
   return palette[n];
 }
 function display(boxes) {
