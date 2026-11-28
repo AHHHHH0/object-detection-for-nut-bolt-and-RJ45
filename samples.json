@@ -1,0 +1,17 @@
+[
+  {
+    "title": "Bolt",
+    "file": "/examples/Bolt.jpg",
+    "description": "Hex bolts \u00b7 Small Hardware dataset"
+  },
+  {
+    "title": "Nut",
+    "file": "/examples/Nut.jpg",
+    "description": "Hex nut \u00b7 Small Hardware dataset"
+  },
+  {
+    "title": "RJ45",
+    "file": "/examples/RJ45.jpg",
+    "description": "RJ45 plugs \u00b7 Small Hardware dataset"
+  }
+]

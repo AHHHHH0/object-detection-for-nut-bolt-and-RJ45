@@ -1,0 +1,40 @@
+[
+  {
+    "id": "bolt",
+    "title": "Bolt Detector",
+    "file": "/models/bolt.onnx",
+    "size": 320,
+    "labels": [
+      "bolt"
+    ]
+  },
+  {
+    "id": "nut",
+    "title": "Nut Detector",
+    "file": "/models/nut.onnx",
+    "size": 320,
+    "labels": [
+      "nut"
+    ]
+  },
+  {
+    "id": "rj45",
+    "title": "RJ45 Plug Detector",
+    "file": "/models/rj45.onnx",
+    "size": 320,
+    "labels": [
+      "rj-type-plug"
+    ]
+  },
+  {
+    "id": "hardware",
+    "title": "Small Hardware (Combined)",
+    "file": "/models/hardware.onnx",
+    "size": 320,
+    "labels": [
+      "bolt",
+      "nut",
+      "rj-type-plug"
+    ]
+  }
+]
