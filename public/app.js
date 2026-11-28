@@ -13,7 +13,6 @@ function lock() {
 
 const palette = ["#ffb323","#35dca1","#6cc5ff","#e98cff","#ff8e79"];
 function color(label) {
-  const example = {person:0, door:1, stairs:2};
   const n = example[label] ?? Array.from(label).reduce((sum,c) => sum + c.codePointAt(0), 0) % palette.length;
   return palette[n];
 }
