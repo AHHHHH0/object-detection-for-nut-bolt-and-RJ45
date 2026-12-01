@@ -1,7 +1,12 @@
 {
-  "name": "three-object-detector",
-  "version": "1.0.0",
+  "name": "object-detection-for-nut-bolt-and-rj45",
+  "version": "2.0.0",
   "private": true,
-  "scripts": { "start": "node local.cjs" },
-  "engines": { "node": "24.x" }
+  "description": "Full-stack client-side YOLO11n ONNX object detection website for Nut, Bolt, and RJ45 Plug with Supabase persistence and analytics.",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node local.cjs"
+  }
 }

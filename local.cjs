@@ -1,36 +1,68 @@
-const http = require("node:http");
-const fs = require("node:fs");
-const path = require("node:path");
-const models = require("./api/models.js");
+// Lightweight Node.js server for local testing (npm start -> http://localhost:3000)
+// Serves static files from ./public and routes /api/models to ./api/models.js
 
-const publicDir = path.join(__dirname, "public");
-const types = {
-  ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript",
-  ".mjs": "text/javascript", ".wasm": "application/wasm", ".onnx": "application/octet-stream",
-  ".jpg": "image/jpeg", ".png": "image/png", ".json": "application/json", ".txt": "text/plain"
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const modelsHandler = require("./api/models.js");
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = path.join(__dirname, "public");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".onnx": "application/octet-stream",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8"
 };
 
 const server = http.createServer((req, res) => {
-  let url;
-  try {
-    url = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
-  } catch {
-    res.writeHead(400).end();
-    return;
+  const urlPath = (req.url || "/").split("?")[0];
+
+  // Route /api/models to the same serverless handler used by Vercel
+  if (urlPath === "/api/models") {
+    res.status = (code) => {
+      res.statusCode = code;
+      return res;
+    };
+    res.json = (obj) => {
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify(obj));
+    };
+    return modelsHandler(req, res);
   }
-  if (url === "/api/models") return models(req, res);
-  if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405).end();
-  const file = path.resolve(publicDir, "." + (url === "/" ? "/index.html" : url));
-  if (!file.startsWith(publicDir + path.sep)) return res.writeHead(404).end();
-  fs.stat(file, (error, stats) => {
-    if (error || !stats.isFile()) return res.writeHead(404).end("File not found");
-    res.writeHead(200, { "Content-Type": types[path.extname(file)] || "application/octet-stream",
-      "Content-Length": stats.size, "Cache-Control": "no-cache" });
-    if (req.method === "HEAD") return res.end();
-    const stream = fs.createReadStream(file);
-    stream.on("error", () => res.destroy());
-    stream.pipe(res);
+
+  // Resolve static file path safely inside PUBLIC_DIR
+  let relPath = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
+  const filePath = path.normalize(path.join(PUBLIC_DIR, relPath));
+
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403, { "Content-Type": "text/plain" });
+    return res.end("Forbidden");
+  }
+
+  fs.stat(filePath, (err, stats) => {
+    if (err || !stats.isFile()) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      return res.end("Not Found: " + urlPath);
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || "application/octet-stream";
+    res.writeHead(200, { "Content-Type": contentType });
+    fs.createReadStream(filePath).pipe(res);
   });
 });
-const port = Number(process.env.PORT || 3000);
-server.listen(port, "127.0.0.1", () => console.log("Photo detector: http://localhost:" + port));
+
+server.listen(PORT, () => {
+  console.log(`Object Detection Lab running at http://localhost:${PORT}`);
+});

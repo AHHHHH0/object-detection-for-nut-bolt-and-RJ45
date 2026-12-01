@@ -1,36 +1,644 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#10392f"><link rel="icon" href="data:,">
-  <title>Photo detector</title><link rel="stylesheet" href="/style.css">
-  <script defer src="/vendor/ort.wasm.min.js"></script>
-  <script defer src="/detector.js"></script><script defer src="/app.js"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Computer Vision Lab — Nut, Bolt & RJ45 Object Detection</title>
+  <link rel="stylesheet" href="/style.css" />
+  <!-- Supabase JS v2 (Auth + PostgreSQL Persistence) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Chart.js v4 (Detection Analytics & Model Performance Charts) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
 </head>
 <body>
-  <header><div class="mast"><span class="mark" aria-hidden="true">▣</span><span>Computer vision lab</span></div></header>
-  <main>
-    <h1>Photo detector</h1>
-    <p class="intro">Select a photo to locate objects and read their confidence scores.</p>
-    <div class="workbench">
-      <section class="tools" aria-label="Image and detector controls">
-        <label for="detector">Detector</label><select id="detector" disabled></select>
-        <label for="photo">Your photo</label>
-        <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
-        <p class="small" id="file-name">JPG, PNG or WebP</p>
-        <p class="label">Try a sample</p>
-        <div id="samples" class="samples"></div>
-        <label for="confidence" class="threshold">Confidence threshold <output id="threshold">25%</output></label>
-        <input type="range" id="confidence" min="5" max="95" step="5" value="25">
-        <button id="detect" class="primary" disabled>Detect objects</button>
-        <p class="status" id="status" role="status" aria-live="polite">Loading detectors…</p>
-      </section>
-      <section class="viewer" aria-label="Preview and detections">
-        <div class="preview" id="preview"><p id="empty">Your photo will appear here.</p><canvas id="result" hidden aria-label="Photo with detection boxes"></canvas></div>
-        <div class="results"><div class="result-heading"><h2>Detections</h2><span id="count">0 objects</span></div><ul id="list"></ul></div>
-      </section>
+  <!-- TOP NAVIGATION BAR -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon">▣</span>
+        <div>
+          <span class="brand-title">Computer vision lab</span>
+          <span class="brand-sub">Nut, Bolt & RJ45 Detection Platform</span>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-sm btn-outline mobile-menu-btn" id="btn-mobile-menu">☰ Menu</button>
+
+      <nav class="main-nav" id="main-nav">
+        <button type="button" class="nav-btn active" data-view="view-detect">Photo & Batch Detector</button>
+        <button type="button" class="nav-btn" data-view="view-camera">Live Camera</button>
+        <button type="button" class="nav-btn" data-view="view-dashboard">Dashboard</button>
+        <button type="button" class="nav-btn" data-view="view-history">History</button>
+        <button type="button" class="nav-btn" data-view="view-analytics">Analytics</button>
+        <button type="button" class="nav-btn" data-view="view-performance">Model Metrics</button>
+        <button type="button" class="nav-btn" data-view="view-models-info">Model Info</button>
+        <button type="button" class="nav-btn" data-view="view-users">Users</button>
+      </nav>
+
+      <div class="topbar-right">
+        <span id="db-status-badge" class="badge badge-warn">Checking DB...</span>
+        <div id="auth-user-area" class="auth-user-area"></div>
+      </div>
     </div>
-    <footer>Photos are processed in this browser.<a href="/credits.html">Photo and software credits</a></footer>
+  </header>
+
+  <main class="container">
+    <!-- =====================================================================
+         VIEW 1: PHOTO UPLOAD, SAMPLE & MULTIPLE (BATCH) DETECTION
+         ===================================================================== -->
+    <section id="view-detect" class="view-section">
+      <div class="page-header">
+        <div>
+          <h1>Photo & batch detector</h1>
+          <p>Select a single photo, built-in sample, or multiple images to locate hardware objects in your browser.</p>
+        </div>
+        <div class="header-actions">
+          <span class="badge badge-neutral" id="res-latency-badge">0.0 ms</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-flag-incorrect" disabled>Report Incorrect Detection</button>
+        </div>
+      </div>
+
+      <div class="detector-grid">
+        <!-- Left Controls Card -->
+        <aside class="card controls-card">
+          <div class="form-group">
+            <label for="detector-select">Detector</label>
+            <select id="detector-select" class="form-control"></select>
+          </div>
+
+          <div class="form-group">
+            <label for="photo-input">Your photo (Single Image)</label>
+            <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" class="file-input" />
+            <div id="chosen-file-name" class="muted-small">JPG, PNG or WebP (Max 15 MB)</div>
+          </div>
+
+          <div class="form-group">
+            <label>Try a sample</label>
+            <div id="sample-buttons" class="sample-btn-row"></div>
+          </div>
+
+          <div class="form-group">
+            <div class="slider-header">
+              <label for="threshold-slider">Confidence threshold</label>
+              <strong id="threshold-val" class="accent-text">25%</strong>
+            </div>
+            <input type="range" id="threshold-slider" min="5" max="95" step="5" value="25" class="range-slider" />
+          </div>
+
+          <button type="button" id="btn-detect" class="btn btn-primary btn-block">Detect objects</button>
+          <div id="detect-status" class="status-text">Choose a photo or try a sample.</div>
+
+          <hr class="divider" />
+
+          <!-- Multiple Image (Batch) Detection -->
+          <div class="form-group">
+            <label for="batch-input">Multiple image detection (Batch)</label>
+            <input type="file" id="batch-input" accept="image/jpeg,image/png,image/webp" multiple class="file-input" />
+            <div class="muted-small">Select multiple photos to run batch detection and auto-log results.</div>
+          </div>
+        </aside>
+
+        <!-- Right Canvas & Results Card -->
+        <div class="card results-card">
+          <div id="no-object-banner" class="alert-banner alert-warn hidden"></div>
+
+          <div class="canvas-stage">
+            <div id="canvas-placeholder" class="canvas-placeholder">Your photo will appear here.</div>
+            <canvas id="result-canvas" class="hidden"></canvas>
+          </div>
+
+          <!-- Object Counting Pills & Export Toolbar -->
+          <div class="results-toolbar">
+            <div class="count-pills">
+              <span class="pill pill-total">Total: <strong id="res-total-count">0 object(s)</strong></span>
+              <span class="pill pill-bolt">Bolts: <strong id="count-bolt">0</strong></span>
+              <span class="pill pill-nut">Nuts: <strong id="count-nut">0</strong></span>
+              <span class="pill pill-rj45">RJ45: <strong id="count-rj45">0</strong></span>
+            </div>
+
+            <div class="export-buttons">
+              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-png" disabled>Download PNG</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-json" disabled>Download JSON</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-csv" disabled>Download CSV</button>
+            </div>
+          </div>
+
+          <div class="detections-panel">
+            <h3>Detections</h3>
+            <ul id="detections-list" class="detections-list">
+              <li class="empty-item">No detections yet.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Batch Detection Output Grid -->
+      <div id="batch-summary-bar" class="alert-banner alert-info hidden"></div>
+      <div id="batch-results-grid" class="batch-grid"></div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 2: REAL-TIME CAMERA DETECTION
+         ===================================================================== -->
+    <section id="view-camera" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>Real-time camera detection</h1>
+          <p>Run live YOLO11n ONNX inference directly on your webcam stream in the browser.</p>
+        </div>
+        <div class="header-actions">
+          <span class="badge badge-neutral" id="cam-latency-badge">0.0 ms</span>
+          <span class="badge badge-success" id="cam-fps-badge">0.0 FPS</span>
+          <span class="badge badge-info" id="cam-count-badge">0 object(s)</span>
+        </div>
+      </div>
+
+      <div class="detector-grid">
+        <aside class="card controls-card">
+          <div class="form-group">
+            <label for="camera-detector-select">Live Detector</label>
+            <select id="camera-detector-select" class="form-control"></select>
+          </div>
+
+          <div class="form-group">
+            <div class="slider-header">
+              <label for="camera-threshold">Confidence threshold</label>
+              <strong id="camera-threshold-val" class="accent-text">35%</strong>
+            </div>
+            <input type="range" id="camera-threshold" min="10" max="95" step="5" value="35" class="range-slider" />
+          </div>
+
+          <div class="btn-stack">
+            <button type="button" id="btn-cam-start" class="btn btn-primary btn-block">Start Camera</button>
+            <button type="button" id="btn-cam-stop" class="btn btn-outline btn-block" disabled>Stop Camera</button>
+            <button type="button" id="btn-cam-capture" class="btn btn-secondary btn-block" disabled>Capture & Save Snapshot</button>
+          </div>
+
+          <div id="camera-status" class="status-text">Click Start Camera to begin live detection.</div>
+          <div id="cam-class-summary" class="count-pills" style="margin-top:12px;"></div>
+        </aside>
+
+        <div class="card results-card">
+          <div class="canvas-stage">
+            <video id="camera-video" class="hidden" playsinline muted></video>
+            <canvas id="camera-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 3: OVERVIEW DASHBOARD
+         ===================================================================== -->
+    <section id="view-dashboard" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>System dashboard</h1>
+          <p>Live operational summary across all models, users, and persistent detection records.</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="btn-dash-report">Generate Report</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="card kpi-card">
+          <span class="kpi-label">Total Detection Runs</span>
+          <strong class="kpi-value" id="kpi-total-runs">0</strong>
+          <span class="kpi-sub">Upload, Batch & Live Camera</span>
+        </div>
+        <div class="card kpi-card">
+          <span class="kpi-label">Total Objects Detected</span>
+          <strong class="kpi-value" id="kpi-total-objects">0</strong>
+          <span class="kpi-sub" id="kpi-class-breakdown">Bolts: 0 · Nuts: 0 · RJ45: 0</span>
+        </div>
+        <div class="card kpi-card">
+          <span class="kpi-label">Avg Inference Time</span>
+          <strong class="kpi-value" id="kpi-avg-latency">0.0 ms</strong>
+          <span class="kpi-sub">Client-side ONNX WASM</span>
+        </div>
+        <div class="card kpi-card">
+          <span class="kpi-label">Feedback / Users</span>
+          <strong class="kpi-value"><span id="kpi-feedback-count">0</span> / <span id="kpi-users-count">0</span></strong>
+          <span class="kpi-sub">Flagged Runs / Registered Accounts</span>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="card-header-row">
+          <h3>Recent Detection Activity</h3>
+          <button type="button" class="btn btn-xs btn-outline" data-jump-view="view-history">View Full History →</button>
+        </div>
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Image / Source</th>
+                <th>Model Used</th>
+                <th>Detected Objects</th>
+                <th>Inference Time</th>
+                <th>User</th>
+              </tr>
+            </thead>
+            <tbody id="dashboard-recent-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 4: DETECTION HISTORY + SEARCH & FILTERING
+         ===================================================================== -->
+    <section id="view-history" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>Detection history</h1>
+          <p>Search, filter, flag, or export stored detection records.</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="btn-generate-report">Generate Printable Report</button>
+        </div>
+      </div>
+
+      <div class="card filter-bar">
+        <input type="text" id="hist-search" class="form-control" placeholder="Search by filename, class, or user email..." />
+        <select id="hist-model-filter" class="form-control">
+          <option value="all">All Models</option>
+          <option value="bolt">Bolt Detector</option>
+          <option value="nut">Nut Detector</option>
+          <option value="rj45">RJ45 Plug Detector</option>
+          <option value="hardware">Small Hardware (Combined)</option>
+        </select>
+        <select id="hist-source-filter" class="form-control">
+          <option value="all">All Sources</option>
+          <option value="upload">Single Upload</option>
+          <option value="sample">Built-in Sample</option>
+          <option value="batch">Batch Upload</option>
+          <option value="camera">Live Camera</option>
+        </select>
+        <select id="hist-status-filter" class="form-control">
+          <option value="all">All Results</option>
+          <option value="detected">Objects Detected (&gt;0)</option>
+          <option value="empty">No Objects Detected (0)</option>
+        </select>
+      </div>
+
+      <div class="muted-small" id="history-filter-summary" style="margin-bottom:8px;"></div>
+
+      <div class="card table-card">
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Image</th>
+                <th>Source</th>
+                <th>Model</th>
+                <th>Threshold</th>
+                <th>Objects</th>
+                <th>Latency</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 5: DETECTION ANALYTICS & FEEDBACK LOG
+         ===================================================================== -->
+    <section id="view-analytics" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>Detection analytics</h1>
+          <p>Visual trends across detected hardware classes, model usage, latency, and user feedback.</p>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card chart-card">
+          <h3>Detected Objects by Class</h3>
+          <canvas id="chart-classes"></canvas>
+        </div>
+        <div class="card chart-card">
+          <h3>Recent Detections Breakdown</h3>
+          <canvas id="chart-timeline"></canvas>
+        </div>
+        <div class="card chart-card">
+          <h3>Runs per Detector Model</h3>
+          <canvas id="chart-models"></canvas>
+        </div>
+        <div class="card chart-card">
+          <h3>Average Inference Latency (ms)</h3>
+          <canvas id="chart-latency"></canvas>
+        </div>
+      </div>
+
+      <div class="card table-card" style="margin-top:20px;">
+        <h3>Incorrect Detection Feedback Log</h3>
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Submitted</th>
+                <th>Image</th>
+                <th>Model</th>
+                <th>Issue & Expected Class</th>
+                <th>Notes</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="feedback-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 6: MODEL PERFORMANCE DASHBOARD (PRECISION, RECALL, F1, mAP, CONFUSION MATRIX)
+         ===================================================================== -->
+    <section id="view-performance" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>Model performance dashboard</h1>
+          <p>Validation evaluation metrics (137 validation images, 462 object instances) and confusion matrix analysis.</p>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <h3>Validation Metrics Comparison (YOLO11n @ 320 × 320, Epoch 6)</h3>
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Target Classes</th>
+                <th>Val Images</th>
+                <th>Val Instances</th>
+                <th>Precision</th>
+                <th>Recall</th>
+                <th>F1-Score</th>
+                <th>mAP50</th>
+                <th>mAP50-95</th>
+              </tr>
+            </thead>
+            <tbody id="perf-metrics-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="charts-grid" style="margin-top:20px;">
+        <div class="card chart-card">
+          <h3>Precision, Recall, F1-Score & mAP50 by Model</h3>
+          <canvas id="chart-model-performance"></canvas>
+        </div>
+
+        <div class="card table-card">
+          <h3>Combined Model Validation Confusion Matrix (IoU ≥ 0.45)</h3>
+          <p class="muted-small">Rows = Predicted Class · Columns = Ground-Truth Class (462 Total Ground-Truth Instances)</p>
+          <div class="table-responsive">
+            <table class="data-table cm-table">
+              <thead>
+                <tr>
+                  <th>Predicted \ Actual</th>
+                  <th>bolt (179)</th>
+                  <th>nut (172)</th>
+                  <th>rj-type-plug (111)</th>
+                  <th>Background FP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>bolt</strong></td>
+                  <td class="cm-diag">162 (90.5%)</td>
+                  <td>1</td>
+                  <td>0</td>
+                  <td>21</td>
+                </tr>
+                <tr>
+                  <td><strong>nut</strong></td>
+                  <td>2</td>
+                  <td class="cm-diag">156 (90.7%)</td>
+                  <td>0</td>
+                  <td>5</td>
+                </tr>
+                <tr>
+                  <td><strong>rj-type-plug</strong></td>
+                  <td>0</td>
+                  <td>0</td>
+                  <td class="cm-diag">95 (85.6%)</td>
+                  <td>16</td>
+                </tr>
+                <tr>
+                  <td><strong>Background FN (Missed)</strong></td>
+                  <td>15</td>
+                  <td>15</td>
+                  <td>16</td>
+                  <td>—</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 7: MODEL INFORMATION PAGE
+         ===================================================================== -->
+    <section id="view-models-info" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>Model & architecture information</h1>
+          <p>Technical documentation of the datasets, training pipeline, ONNX export, and deployment stack.</p>
+        </div>
+      </div>
+
+      <div class="info-grid">
+        <div class="card info-card">
+          <h3>1. Neural Network Architecture</h3>
+          <ul>
+            <li><strong>Base Architecture:</strong> Ultralytics YOLO11n (Nano) with transfer learning from <code>yolo11n.pt</code>.</li>
+            <li><strong>Input Tensor:</strong> <code>[1, 3, 320, 320]</code> RGB normalized <code>0.0–1.0</code> with gray <code>(114, 114, 114)</code> letterboxing.</li>
+            <li><strong>Training Hyperparameters:</strong> 6 epochs, batch size 8, AdamW optimizer (<code>lr = 0.0002</code>), first 10 backbone layers frozen.</li>
+            <li><strong>Post-Processing:</strong> Confidence threshold filtering + class-wise Non-Maximum Suppression (IoU threshold <code>0.45</code>).</li>
+          </ul>
+        </div>
+
+        <div class="card info-card">
+          <h3>2. SmallHardware YOLO Datasets</h3>
+          <ul>
+            <li><strong>Total Curated Images:</strong> 725 images per dataset split into <strong>467 Train (64%)</strong>, <strong>137 Validation (19%)</strong>, and <strong>121 Test (17%)</strong>.</li>
+            <li><strong>Class Mapping (<code>data.yaml</code>):</strong> <code>0: bolt</code>, <code>1: nut</code>, <code>2: rj-type-plug</code>.</li>
+            <li><strong>Single-Class Filtering:</strong> Generated via <code>one_class.py</code>, preserving non-target hardware images as negative background samples to reduce false positives.</li>
+          </ul>
+        </div>
+
+        <div class="card info-card">
+          <h3>3. Full-Stack System Architecture</h3>
+          <ul>
+            <li><strong>Client Inference:</strong> ONNX Runtime Web (WebAssembly) executes <code>bolt.onnx</code>, <code>nut.onnx</code>, <code>rj45.onnx</code>, and <code>hardware.onnx</code> 100% locally in the browser.</li>
+            <li><strong>Backend & Hosting:</strong> Node.js serverless API (<code>/api/models</code>) hosted on Vercel with source control on GitHub.</li>
+            <li><strong>Database & Auth:</strong> Supabase PostgreSQL (<code>profiles</code>, <code>detections</code>, <code>feedback</code>) with Row-Level Security (RLS).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 8: USER MANAGEMENT
+         ===================================================================== -->
+    <section id="view-users" class="view-section hidden">
+      <div class="page-header">
+        <div>
+          <h1>User management</h1>
+          <p>Manage registered user accounts, roles (User / Admin), and account activation status.</p>
+        </div>
+        <div class="header-actions">
+          <span class="muted-small" id="users-count-label">0 registered user(s)</span>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Full Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Detections Logged</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>Photos are processed locally in this browser via ONNX Runtime Web.</span>
+      <div class="footer-links">
+        <a href="https://github.com/AHHHHH0/object-detection-for-nut-bolt-and-RJ45" target="_blank" rel="noopener">GitHub Repository</a>
+        <span>·</span>
+        <a href="/credits.html">Photo and software credits</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- =====================================================================
+       MODAL 1: USER AUTHENTICATION (SIGN IN / REGISTER)
+       ===================================================================== -->
+  <div id="auth-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Account Authentication</h3>
+        <button type="button" class="btn btn-xs btn-outline" id="btn-close-auth">✕</button>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" id="tab-login">Sign In</button>
+        <button type="button" class="auth-tab" id="tab-register">Create Account</button>
+      </div>
+
+      <div id="auth-error" class="alert-banner alert-danger hidden"></div>
+
+      <form id="form-login" class="auth-form">
+        <div class="form-group">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" class="form-control" placeholder="student@pup.edu.ph" required />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" class="form-control" placeholder="••••••••" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+        <button type="button" id="btn-demo-admin" class="btn btn-outline btn-block" style="margin-top:8px;">
+          Quick Sign In as Demo Admin
+        </button>
+      </form>
+
+      <form id="form-register" class="auth-form hidden">
+        <div class="form-group">
+          <label for="reg-name">Full Name</label>
+          <input type="text" id="reg-name" class="form-control" placeholder="Kurt Benedict B. Donadio" required />
+        </div>
+        <div class="form-group">
+          <label for="reg-email">Email</label>
+          <input type="email" id="reg-email" class="form-control" placeholder="student@pup.edu.ph" required />
+        </div>
+        <div class="form-group">
+          <label for="reg-password">Password (min 6 characters)</label>
+          <input type="password" id="reg-password" class="form-control" minlength="6" required />
+        </div>
+        <div class="form-group">
+          <label for="reg-role">Account Role</label>
+          <select id="reg-role" class="form-control">
+            <option value="user">Standard User</option>
+            <option value="admin">Administrator</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Register Account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL 2: INCORRECT DETECTION FEEDBACK
+       ===================================================================== -->
+  <div id="feedback-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Report Incorrect Detection</h3>
+        <button type="button" class="btn btn-xs btn-outline" id="btn-close-feedback">✕</button>
+      </div>
+      <p id="fb-target-label" class="muted-small" style="margin-bottom:12px;"></p>
+
+      <form id="form-feedback">
+        <div class="form-group">
+          <label for="fb-type">Issue Type</label>
+          <select id="fb-type" class="form-control">
+            <option value="false_positive">False Positive (Box on non-target object)</option>
+            <option value="missed_detection">Missed Detection (Target object not boxed)</option>
+            <option value="wrong_class">Wrong Class Label Assigned</option>
+            <option value="other">Other Bounding Box Issue</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="fb-expected">Expected True Class</label>
+          <select id="fb-expected" class="form-control">
+            <option value="none">None (Empty / Non-Target Object)</option>
+            <option value="bolt">bolt</option>
+            <option value="nut">nut</option>
+            <option value="rj-type-plug">rj-type-plug</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="fb-notes">Notes / Description</label>
+          <textarea id="fb-notes" class="form-control" rows="3" placeholder="Describe what happened (e.g., wooden tabletop flagged as RJ45 at 25% threshold)..."></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Submit Feedback</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Application Scripts -->
+  <script src="/vendor/ort.wasm.min.js"></script>
+  <script src="/config.js"></script>
+  <script src="/db.js"></script>
+  <script src="/detector.js"></script>
+  <script src="/auth.js"></script>
+  <script src="/camera.js"></script>
+  <script src="/analytics.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

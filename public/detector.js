@@ -1,85 +1,159 @@
-"use strict";
+// Core ONNX Runtime Web Detection Engine (detector.js)
+// Handles 320x320 aspect-ratio-preserving letterboxing, WASM inference, coordinate decoding,
+// 0.45 IoU Non-Maximum Suppression (NMS), and client-side inference time monitoring (ms).
 
-const Detector = (() => {
-  function prepare(photo, size) {
-    const w = photo.naturalWidth;
-    const h = photo.naturalHeight;
-    const scale = Math.min(size / w, size / h);
-    const dw = Math.max(1, Math.round(w * scale));
-    const dh = Math.max(1, Math.round(h * scale));
-    const left = Math.floor((size - dw) / 2);
-    const top = Math.floor((size - dh) / 2);
+(function () {
+  const sessionCache = new Map();
+
+  // Resizes image onto a 320x320 gray (114,114,114) square and builds a normalized [1, 3, H, W] Float32 tensor
+  function prepare(source, inputSize) {
+    const srcW = source.videoWidth || source.naturalWidth || source.width;
+    const srcH = source.videoHeight || source.naturalHeight || source.height;
+
+    const scale = Math.min(inputSize / srcW, inputSize / srcH);
+    const newW = Math.round(srcW * scale);
+    const newH = Math.round(srcH * scale);
+    const padX = Math.floor((inputSize - newW) / 2);
+    const padY = Math.floor((inputSize - newH) / 2);
+
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
-    const ctx = canvas.getContext("2d", {willReadFrequently: true});
-    ctx.fillStyle = "rgb(114,114,114)";
-    ctx.fillRect(0, 0, size, size);
-    ctx.drawImage(photo, left, top, dw, dh);
-    const rgba = ctx.getImageData(0, 0, size, size).data;
-    const plane = size * size;
-    const rgb = new Float32Array(3 * plane);
-    for (let i = 0; i < plane; i++) {
-      rgb[i] = rgba[4 * i] / 255;
-      rgb[plane + i] = rgba[4 * i + 1] / 255;
-      rgb[2 * plane + i] = rgba[4 * i + 2] / 255;
+    canvas.width = inputSize;
+    canvas.height = inputSize;
+    const ctx = canvas.getContext("2d");
+
+    // Fill letterbox background with YOLO standard neutral gray (114, 114, 114)
+    ctx.fillStyle = "rgb(114, 114, 114)";
+    ctx.fillRect(0, 0, inputSize, inputSize);
+    ctx.drawImage(source, 0, 0, srcW, srcH, padX, padY, newW, newH);
+
+    const imageData = ctx.getImageData(0, 0, inputSize, inputSize).data;
+    const area = inputSize * inputSize;
+    const floatData = new Float32Array(3 * area);
+
+    // Convert RGBA interleaved pixels into NCHW planar RGB normalized to [0, 1]
+    for (let i = 0; i < area; i++) {
+      const p = i * 4;
+      floatData[i] = imageData[p] / 255.0;
+      floatData[area + i] = imageData[p + 1] / 255.0;
+      floatData[2 * area + i] = imageData[p + 2] / 255.0;
     }
-    return {tensor: new ort.Tensor("float32", rgb, [1, 3, size, size]), left, top,
-      sx: dw / w, sy: dh / h, w, h};
+
+    const tensor = new ort.Tensor("float32", floatData, [1, 3, inputSize, inputSize]);
+    return { tensor, scale, padX, padY, srcW, srcH };
   }
 
-  function overlap(a, b) {
-    const width = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
-    const height = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-    const intersection = width * height;
-    const area = box => (box.right - box.left) * (box.bottom - box.top);
-    return intersection / (area(a) + area(b) - intersection || 1);
+  // Computes Intersection-over-Union (IoU) between two [left, top, right, bottom] boxes
+  function overlap(boxA, boxB) {
+    const x1 = Math.max(boxA[0], boxB[0]);
+    const y1 = Math.max(boxA[1], boxB[1]);
+    const x2 = Math.min(boxA[2], boxB[2]);
+    const y2 = Math.min(boxA[3], boxB[3]);
+    const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+    if (inter <= 0) return 0;
+    const areaA = (boxA[2] - boxA[0]) * (boxA[3] - boxA[1]);
+    const areaB = (boxB[2] - boxB[0]) * (boxB[3] - boxB[1]);
+    return inter / (areaA + areaB - inter);
   }
 
-  function decode(output, model, frame, confidence) {
-    const [batch, channels, count] = output.dims;
-    if (output.dims.length !== 3 || batch !== 1 || channels !== 4 + model.labels.length) {
-      throw new Error("Output shape and label count differ. Export with the lab script.");
-    }
+  // Decodes raw YOLO11 ONNX output [1, 4 + numClasses, numPreds] into original image coordinates
+  function decode(output, meta, labels, threshold) {
+    const dims = output.dims;
     const data = output.data;
+    const numChannels = dims[1];
+    const numPreds = dims[2];
+    const numClasses = labels.length;
+
+    if (numChannels !== 4 + numClasses) {
+      throw new Error(
+        `Model output shape mismatch: expected ${4 + numClasses} channels for labels [${labels.join(", ")}], got ${numChannels}.`
+      );
+    }
+
     const candidates = [];
-    const limit = (n, max) => Math.max(0, Math.min(n, max));
-    for (let i = 0; i < count; i++) {
-      let cls = 0;
-      for (let j = 1; j < model.labels.length; j++) {
-        if (data[(4+j)*count+i] > data[(4+cls)*count+i]) cls = j;
+    for (let i = 0; i < numPreds; i++) {
+      let bestClass = 0;
+      let bestScore = -Infinity;
+
+      for (let c = 0; c < numClasses; c++) {
+        const score = data[(4 + c) * numPreds + i];
+        if (score > bestScore) {
+          bestScore = score;
+          bestClass = c;
+        }
       }
-      const score = data[(4+cls)*count+i];
-      if (!(score >= confidence)) continue;
-      const cx = data[i], cy = data[count+i], w = data[2*count+i], h = data[3*count+i];
-      const left = limit((cx - w/2 - frame.left) / frame.sx, frame.w);
-      const right = limit((cx + w/2 - frame.left) / frame.sx, frame.w);
-      const top = limit((cy - h/2 - frame.top) / frame.sy, frame.h);
-      const bottom = limit((cy + h/2 - frame.top) / frame.sy, frame.h);
+
+      if (bestScore < threshold) continue;
+
+      const cx = data[0 * numPreds + i];
+      const cy = data[1 * numPreds + i];
+      const w = data[2 * numPreds + i];
+      const h = data[3 * numPreds + i];
+
+      // Undo letterbox offset and scaling back to original source image dimensions
+      const left = Math.max(0, (cx - w / 2 - meta.padX) / meta.scale);
+      const top = Math.max(0, (cy - h / 2 - meta.padY) / meta.scale);
+      const right = Math.min(meta.srcW, (cx + w / 2 - meta.padX) / meta.scale);
+      const bottom = Math.min(meta.srcH, (cy + h / 2 - meta.padY) / meta.scale);
+
       if (right > left && bottom > top) {
-        candidates.push({left, top, right, bottom, cls, score, label: model.labels[cls], model: model.title});
+        candidates.push({
+          label: labels[bestClass],
+          score: bestScore,
+          box: [left, top, right, bottom]
+        });
       }
     }
+
+    // Non-Maximum Suppression (IoU threshold = 0.45, max 300 detections)
     candidates.sort((a, b) => b.score - a.score);
     const kept = [];
-    for (const box of candidates) {
-      if (!kept.some(other => other.cls === box.cls && overlap(other, box) > 0.45)) kept.push(box);
-      if (kept.length >= 300) break;
+    for (const cand of candidates) {
+      const suppressed = kept.some(
+        (existing) => existing.label === cand.label && overlap(existing.box, cand.box) > 0.45
+      );
+      if (!suppressed) {
+        kept.push(cand);
+        if (kept.length >= 300) break;
+      }
     }
+
     return kept;
   }
 
-  async function run(photo, model, confidence) {
-    const session = await ort.InferenceSession.create(model.file, {executionProviders:["wasm"]});
-    let frame, result;
+  async function getSession(modelFile) {
+    if (sessionCache.has(modelFile)) {
+      return sessionCache.get(modelFile);
+    }
+    const session = await ort.InferenceSession.create(modelFile, {
+      executionProviders: ["wasm"]
+    });
+    sessionCache.set(modelFile, session);
+    return session;
+  }
+
+  // Runs detection for a single model and returns { detections, inferenceMs }
+  async function run(source, model, threshold = 0.25) {
+    const t0 = performance.now();
+    const session = await getSession(model.file);
+    const meta = prepare(source, model.size || 320);
+
     try {
-      frame = prepare(photo, model.size);
-      result = await session.run({[session.inputNames[0]]: frame.tensor});
-      return decode(result[session.outputNames[0]], model, frame, confidence);
+      const feeds = { [session.inputNames[0]]: meta.tensor };
+      const results = await session.run(feeds);
+      const output = results[session.outputNames[0]];
+      const detections = decode(output, meta, model.labels, threshold).map((d) => ({
+        ...d,
+        modelId: model.id,
+        modelTitle: model.title
+      }));
+      const inferenceMs = +(performance.now() - t0).toFixed(2);
+      return { detections, inferenceMs };
     } finally {
-      frame?.tensor.dispose();
-      if (result) Object.values(result).forEach(tensor => tensor.dispose());
-      await session.release();
+      if (meta.tensor && typeof meta.tensor.dispose === "function") {
+        meta.tensor.dispose();
+      }
     }
   }
-  return {run};
+
+  window.Detector = { run };
 })();
