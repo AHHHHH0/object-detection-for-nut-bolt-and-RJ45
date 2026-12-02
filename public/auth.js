@@ -252,6 +252,9 @@
         closeAuthModal();
         refreshAll();
         window.AppUI?.toast(`Welcome back, ${currentUser.full_name}!`, "success");
+                if (window.DB.lastProfileError) {
+          window.AppUI?.toast("Could not read your role from the database: " + window.DB.lastProfileError, "error");
+        }
       } catch (err) {
         showAuthMessage(err.message);
       } finally {
