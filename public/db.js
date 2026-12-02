@@ -155,6 +155,9 @@ if (window.DB.lastProfileError) console.error("[profiles] could not load your ro
           options: { data: { full_name: fullName } }
         });
         if (error) throw error;
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+  throw new Error("An account with this email already exists. Please sign in instead.");
+}
         // When "Confirm email" is ON in Supabase there is no session yet.
         if (!data.session) return { user: null, needsConfirmation: true };
         return { user: await this.getCurrentUser(), needsConfirmation: false };
