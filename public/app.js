@@ -50,6 +50,15 @@
 
   // -------------------- VIEW NAVIGATION --------------------
   function switchView(viewId) {
+    // Role guard: a view the current role cannot open is never shown
+    if (!window.Roles.canView(viewId)) {
+      if (window.Roles.get() === "guest") {
+        window.AuthController?.openAuthModal("login", "Please sign in or create a free account to use this feature.");
+      } else {
+        toast("Your account does not have access to that page.", "error");
+      }
+      return;
+    }
     document.querySelectorAll(".view-section").forEach((sec) => sec.classList.add("hidden"));
     document.querySelectorAll(".nav-btn").forEach((btn) => btn.classList.remove("active"));
 
@@ -150,6 +159,8 @@
     });
   }
 
+  const esc = window.escapeHtml;
+
   function renderPreviewOnly(img) {
     const canvas = document.getElementById("result-canvas");
     const placeholder = document.getElementById("canvas-placeholder");
@@ -229,8 +240,8 @@
             <li class="detection-item">
               <span class="det-left">
                 <span class="dot" style="background:${getColor(d.label)}"></span>
-                <strong>${d.label}</strong>
-                <span class="det-model">${d.modelTitle}</span>
+                <strong>${esc(d.label)}</strong>
+                <span class="det-model">${esc(d.modelTitle)}</span>
               </span>
               <strong>${Math.round(d.score * 100)}%</strong>
             </li>
@@ -240,10 +251,11 @@
       }
 
       // Enable Export & Feedback action buttons
-      document.getElementById("btn-dl-png").disabled = false;
-      document.getElementById("btn-dl-json").disabled = false;
-      document.getElementById("btn-dl-csv").disabled = false;
-      document.getElementById("btn-flag-incorrect").disabled = false;
+      const canDownload = window.Roles.can("download");
+      document.getElementById("btn-dl-png").disabled = !canDownload;
+      document.getElementById("btn-dl-json").disabled = !canDownload;
+      document.getElementById("btn-dl-csv").disabled = !canDownload;
+      document.getElementById("btn-flag-incorrect").disabled = !window.Roles.can("feedback");
 
       // Persist record to Database (Supabase or LocalStorage fallback)
       const sel = document.getElementById("detector-select");
@@ -252,6 +264,12 @@
           ? +((merged.reduce((s, d) => s + d.score, 0) / merged.length) * 100).toFixed(1)
           : 0;
 
+      // Guests can detect but nothing is stored; members and admins are saved to the database.
+      if (!window.Roles.can("saveRecords")) {
+        lastSavedDetectionId = null;
+        statusEl.textContent += " (Guest mode: result not saved. Sign in to keep your history.)";
+        return;
+      }
       const saved = await window.DB.saveDetection({
         source_type: currentSourceType,
         image_name: currentImageName,
@@ -280,6 +298,10 @@
     const grid = document.getElementById("batch-results-grid");
     const summaryBar = document.getElementById("batch-summary-bar");
     if (!files || files.length === 0) return;
+    if (!window.Roles.can("batch")) {
+      toast("Batch detection is available to signed-in members.", "error");
+      return;
+    }
 
     const activeModels = getSelectedModels("detector-select");
     const thresholdPct = Number(document.getElementById("threshold-slider").value);
@@ -327,7 +349,7 @@
         const metaDiv = document.createElement("div");
         metaDiv.className = "batch-card-meta";
         metaDiv.innerHTML = `
-          <div class="batch-title" title="${file.name}">${file.name}</div>
+          <div class="batch-title" title="${esc(file.name)}">${esc(file.name)}</div>
           <div class="batch-stats">
             <strong>${merged.length} obj</strong> · B:${counts.bolt} N:${counts.nut} R:${counts.rj45} · ${ms} ms
           </div>
@@ -368,7 +390,14 @@
   }
 
   // -------------------- DOWNLOAD DETECTION RESULTS (PNG / JSON / CSV) --------------------
+  function requireDownloadRights() {
+    if (window.Roles.can("download")) return true;
+    window.AuthController?.openAuthModal("login", "Sign in to download detection results.");
+    return false;
+  }
+
   function downloadAnnotatedPng() {
+    if (!requireDownloadRights()) return;
     const canvas = document.getElementById("result-canvas");
     if (!canvas || canvas.classList.contains("hidden")) return;
     const link = document.createElement("a");
@@ -379,6 +408,7 @@
   }
 
   function downloadJsonResults() {
+    if (!requireDownloadRights()) return;
     const payload = {
       image: currentImageName,
       timestamp: new Date().toISOString(),
@@ -397,6 +427,7 @@
   }
 
   function downloadCsvResults() {
+    if (!requireDownloadRights()) return;
     const header = "image,model,class,confidence_pct,x1,y1,x2,y2,inference_ms\n";
     const rows = lastDetections
       .map((d) => {
@@ -415,6 +446,10 @@
 
   // -------------------- INCORRECT DETECTION FEEDBACK MODAL --------------------
   function openFeedbackModal(ctx) {
+    if (!window.Roles.can("feedback")) {
+      window.AuthController?.openAuthModal("login", "Sign in to report an incorrect detection.");
+      return;
+    }
     feedbackContext = ctx || {
       detection_id: lastSavedDetectionId,
       image_name: currentImageName || "uploaded_image",
@@ -435,6 +470,12 @@
   async function start() {
     if (typeof ort === "undefined") {
       toast("ONNX Runtime Web failed to load. Check /vendor/ort.wasm.min.js.", "error");
+      // Keep sign-in and navigation working even if the detector engine is unavailable
+      document.querySelectorAll(".nav-btn").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
+      document.querySelectorAll("[data-jump-view]").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.jumpView)));
+      await window.AuthController?.initAuth();
+      window.AnalyticsController?.initAnalytics();
+      switchView(window.Roles.defaultView());
       return;
     }
     ort.env.wasm.wasmPaths = "/vendor/";
@@ -452,7 +493,7 @@
     const camSelect = document.getElementById("camera-detector-select");
     const optionsHtml =
       `<option value="all">All listed detectors</option>` +
-      models.map((m) => `<option value="${m.id}">${m.title}</option>`).join("");
+      models.map((m) => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join("");
 
     if (mainSelect) mainSelect.innerHTML = optionsHtml;
     if (camSelect) camSelect.innerHTML = optionsHtml;
@@ -466,7 +507,7 @@
         sampleContainer.innerHTML = samples
           .map(
             (s) =>
-              `<button type="button" class="btn btn-sm btn-outline sample-btn" data-file="${s.file}" data-name="${s.description || s.title}">${s.title}</button>`
+              `<button type="button" class="btn btn-sm btn-outline sample-btn" data-file="${esc(s.file)}" data-name="${esc(s.description || s.title)}">${esc(s.title)}</button>`
           )
           .join("");
 
@@ -568,6 +609,9 @@
     await window.AuthController?.initAuth();
     window.CameraController?.initCamera();
     window.AnalyticsController?.initAnalytics();
+
+    // 9. Show the landing view for whoever is signed in (guest / member / admin)
+    switchView(window.Roles.defaultView());
   }
 
   window.AppUI = {

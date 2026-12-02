@@ -12,7 +12,7 @@ Stores user profile metadata linked 1-to-1 with Supabase's built-in `auth.users`
 - `id` (`UUID`, Primary Key, Foreign Key -> `auth.users.id` ON DELETE CASCADE)
 - `email` (`TEXT`, Unique, Not Null)
 - `full_name` (`TEXT`, Not Null)
-- `role` (`TEXT`, Not Null, Default `'user'`, Check: `'user'` or `'admin'`)
+- `role` (`TEXT`, Not Null, Default `'member'`, Check: `'member'` or `'admin'`)
 - `is_active` (`BOOLEAN`, Not Null, Default `TRUE`)
 - `created_at` (`TIMESTAMPTZ`, Not Null, Default `NOW()`)
 
@@ -58,8 +58,22 @@ Stores user-submitted reports of false positives, missed detections, or misclass
 
 ---
 
-## 3. Row-Level Security (RLS) Access Rules
-RLS is enabled on all three tables:
-1. **`profiles`:** Public `SELECT`; authenticated users can `UPDATE` their own row (`auth.uid() = id`); users with `role = 'admin'` have `ALL` privileges for User Management.
-2. **`detections`:** Public `SELECT` for Dashboard and Analytics charts; open `INSERT` so both signed-in users and guest evaluators can log inference runs; `DELETE` restricted to the record owner (`auth.uid() = user_id`) or `admin`.
-3. **`feedback`:** Public `SELECT` and `INSERT`; `UPDATE` restricted to `admin` users when marking reports as `'reviewed'`.
+## 3. Roles & Row-Level Security (RLS) Access Rules
+Three access levels. RLS is enabled on all three tables and is the real enforcement; the UI (`public/roles.js`) mirrors it.
+
+| Capability | Guest (not signed in) | Member | Admin |
+|---|---|---|---|
+| Single-image & sample detection | Yes (not saved) | Yes (saved) | Yes (saved) |
+| Model Metrics / Model Info pages | Yes | Yes | Yes |
+| Live camera, batch detection | No | Yes | Yes |
+| Download PNG/JSON/CSV, reports | No | Yes (own data) | Yes (all data) |
+| Detection history, analytics, dashboard | No | Own records only | All records |
+| Report incorrect detection | No | Yes | Yes |
+| Review feedback / manage users & roles | No | No | Yes |
+
+RLS policies (see `supabase/schema.sql`):
+1. **`profiles`:** `SELECT` own row or any row if admin; members may update their own row but a trigger (`protect_profile_columns`) keeps `role`, `is_active`, `email` unchangeable by non-admins; admins may update any profile.
+2. **`detections`:** `SELECT`/`DELETE` own rows or all if admin; `INSERT` only with `user_id = auth.uid()` by an active account. Guests (anon key) have no policy, so they cannot read or write.
+3. **`feedback`:** `SELECT` own rows or all if admin; `INSERT` only as yourself; `UPDATE` (mark reviewed) admin only.
+4. **Sign-up:** trigger `handle_new_user` always creates a `member`; a `role` value in sign-up metadata is ignored. Promote the first admin with `UPDATE public.profiles SET role='admin' WHERE email='...'`.
+5. **`is_admin()` / `is_active_member()`** are `SECURITY DEFINER` helpers so policies do not recurse into `profiles`.

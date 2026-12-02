@@ -25,14 +25,14 @@
       <button type="button" class="btn btn-sm btn-outline mobile-menu-btn" id="btn-mobile-menu">☰ Menu</button>
 
       <nav class="main-nav" id="main-nav">
-        <button type="button" class="nav-btn active" data-view="view-detect">Photo & Batch Detector</button>
-        <button type="button" class="nav-btn" data-view="view-camera">Live Camera</button>
-        <button type="button" class="nav-btn" data-view="view-dashboard">Dashboard</button>
-        <button type="button" class="nav-btn" data-view="view-history">History</button>
-        <button type="button" class="nav-btn" data-view="view-analytics">Analytics</button>
-        <button type="button" class="nav-btn" data-view="view-performance">Model Metrics</button>
-        <button type="button" class="nav-btn" data-view="view-models-info">Model Info</button>
-        <button type="button" class="nav-btn" data-view="view-users">Users</button>
+        <button type="button" class="nav-btn active" data-view="view-dashboard" data-min-role="guest">Dashboard</button>
+        <button type="button" class="nav-btn" data-view="view-detect" data-min-role="guest">Photo Detector</button>
+        <button type="button" class="nav-btn" data-view="view-camera" data-min-role="member">Live Camera</button>
+        <button type="button" class="nav-btn" data-view="view-history" data-min-role="member">History</button>
+        <button type="button" class="nav-btn" data-view="view-analytics" data-min-role="member">Analytics</button>
+        <button type="button" class="nav-btn" data-view="view-performance" data-min-role="guest">Model Metrics</button>
+        <button type="button" class="nav-btn" data-view="view-models-info" data-min-role="guest">Model Info</button>
+        <button type="button" class="nav-btn hidden" data-view="view-users" data-min-role="admin">Users</button>
       </nav>
 
       <div class="topbar-right">
@@ -46,7 +46,7 @@
     <!-- =====================================================================
          VIEW 1: PHOTO UPLOAD, SAMPLE & MULTIPLE (BATCH) DETECTION
          ===================================================================== -->
-    <section id="view-detect" class="view-section">
+    <section id="view-detect" class="view-section hidden">
       <div class="page-header">
         <div>
           <h1>Photo & batch detector</h1>
@@ -54,7 +54,7 @@
         </div>
         <div class="header-actions">
           <span class="badge badge-neutral" id="res-latency-badge">0.0 ms</span>
-          <button type="button" class="btn btn-sm btn-outline" id="btn-flag-incorrect" disabled>Report Incorrect Detection</button>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-flag-incorrect" data-keep-state="1" data-cap="feedback" disabled>Report Incorrect Detection</button>
         </div>
       </div>
 
@@ -92,14 +92,16 @@
 
           <!-- Multiple Image (Batch) Detection -->
           <div class="form-group">
-            <label for="batch-input">Multiple image detection (Batch)</label>
-            <input type="file" id="batch-input" accept="image/jpeg,image/png,image/webp" multiple class="file-input" />
-            <div class="muted-small">Select multiple photos to run batch detection and auto-log results.</div>
+            <label for="batch-input">Multiple image detection (Batch) <span class="lock-badge" data-cap="batch">Members</span></label>
+            <input type="file" id="batch-input" accept="image/jpeg,image/png,image/webp" multiple class="file-input" data-cap="batch" />
+            <div class="muted-small lock-note" data-cap="batch">Sign in to run batch detection and save results to your history.</div>
+            <div class="muted-small" data-show-roles="member admin">Select multiple photos to run batch detection and auto-log results.</div>
           </div>
         </aside>
 
         <!-- Right Canvas & Results Card -->
         <div class="card results-card">
+          <div class="alert-banner alert-info lock-note" data-cap="saveRecords">You are using the detector as a guest: results are not saved, and downloads, batch mode, feedback and the camera need an account. <a href="#" data-open-auth="register">Create a free account</a></div>
           <div id="no-object-banner" class="alert-banner alert-warn hidden"></div>
 
           <div class="canvas-stage">
@@ -117,9 +119,9 @@
             </div>
 
             <div class="export-buttons">
-              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-png" disabled>Download PNG</button>
-              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-json" disabled>Download JSON</button>
-              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-csv" disabled>Download CSV</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-png" data-keep-state="1" data-cap="download" disabled>Download PNG</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-json" data-keep-state="1" data-cap="download" disabled>Download JSON</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-dl-csv" data-keep-state="1" data-cap="download" disabled>Download CSV</button>
             </div>
           </div>
 
@@ -190,59 +192,120 @@
     <!-- =====================================================================
          VIEW 3: OVERVIEW DASHBOARD
          ===================================================================== -->
-    <section id="view-dashboard" class="view-section hidden">
+    <section id="view-dashboard" class="view-section">
       <div class="page-header">
         <div>
-          <h1>System dashboard</h1>
-          <p>Live operational summary across all models, users, and persistent detection records.</p>
+          <h1 id="dash-title">Dashboard</h1>
+          <p id="dash-subtitle"></p>
         </div>
         <div class="header-actions">
-          <button type="button" class="btn btn-sm btn-primary" id="btn-dash-report">Generate Report</button>
+          <span class="role-tag role-guest" id="dash-role-tag">GUEST</span>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-dash-report" data-cap="report" data-show-roles="member admin">Generate Report</button>
         </div>
       </div>
 
-      <div class="kpi-grid">
-        <div class="card kpi-card">
-          <span class="kpi-label">Total Detection Runs</span>
-          <strong class="kpi-value" id="kpi-total-runs">0</strong>
-          <span class="kpi-sub">Upload, Batch & Live Camera</span>
+      <!-- GUEST dashboard: welcome + what an account unlocks -->
+      <div id="dash-guest" data-show-roles="guest">
+        <div class="card welcome-card">
+          <h3>Welcome to the Computer Vision Lab</h3>
+          <p>Detect <strong>bolts</strong>, <strong>nuts</strong> and <strong>RJ45 plugs</strong> in your photos using YOLO11n models that run entirely in your browser.</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" data-jump-view="view-detect">Try the Photo Detector</button>
+            <button type="button" class="btn btn-outline" data-open-auth="register">Create Free Account</button>
+            <button type="button" class="btn btn-outline" data-open-auth="login">Sign In</button>
+          </div>
         </div>
-        <div class="card kpi-card">
-          <span class="kpi-label">Total Objects Detected</span>
-          <strong class="kpi-value" id="kpi-total-objects">0</strong>
-          <span class="kpi-sub" id="kpi-class-breakdown">Bolts: 0 · Nuts: 0 · RJ45: 0</span>
-        </div>
-        <div class="card kpi-card">
-          <span class="kpi-label">Avg Inference Time</span>
-          <strong class="kpi-value" id="kpi-avg-latency">0.0 ms</strong>
-          <span class="kpi-sub">Client-side ONNX WASM</span>
-        </div>
-        <div class="card kpi-card">
-          <span class="kpi-label">Feedback / Users</span>
-          <strong class="kpi-value"><span id="kpi-feedback-count">0</span> / <span id="kpi-users-count">0</span></strong>
-          <span class="kpi-sub">Flagged Runs / Registered Accounts</span>
+        <div class="access-grid">
+          <div class="card access-card">
+            <h4>Guest <span class="role-tag role-guest">YOU</span></h4>
+            <ul>
+              <li class="yes">Single-image &amp; sample detection</li>
+              <li class="yes">Adjustable confidence threshold</li>
+              <li class="yes">Model metrics &amp; model info</li>
+              <li class="no">Saving results / history</li>
+              <li class="no">Live camera, batch, downloads</li>
+            </ul>
+          </div>
+          <div class="card access-card">
+            <h4>Member <span class="role-tag role-member">FREE</span></h4>
+            <ul>
+              <li class="yes">Everything a guest can do</li>
+              <li class="yes">Live camera &amp; batch detection</li>
+              <li class="yes">Download PNG / JSON / CSV &amp; reports</li>
+              <li class="yes">Private history, analytics &amp; feedback</li>
+              <li class="no">Other users' data / user management</li>
+            </ul>
+          </div>
+          <div class="card access-card">
+            <h4>Admin <span class="role-tag role-admin">STAFF</span></h4>
+            <ul>
+              <li class="yes">Everything a member can do</li>
+              <li class="yes">System-wide history &amp; analytics</li>
+              <li class="yes">Manage users &amp; roles</li>
+              <li class="yes">Review incorrect-detection feedback</li>
+            </ul>
+          </div>
         </div>
       </div>
 
-      <div class="card table-card">
-        <div class="card-header-row">
-          <h3>Recent Detection Activity</h3>
-          <button type="button" class="btn btn-xs btn-outline" data-jump-view="view-history">View Full History →</button>
+      <!-- MEMBER + ADMIN dashboard: KPIs and recent activity -->
+      <div id="dash-data" data-show-roles="member admin">
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <span class="kpi-label" id="kpi-runs-label">My Detection Runs</span>
+            <strong class="kpi-value" id="kpi-total-runs">0</strong>
+            <span class="kpi-sub">Upload, Batch &amp; Live Camera</span>
+          </div>
+          <div class="card kpi-card">
+            <span class="kpi-label">Total Objects Detected</span>
+            <strong class="kpi-value" id="kpi-total-objects">0</strong>
+            <span class="kpi-sub" id="kpi-class-breakdown">Bolts: 0 · Nuts: 0 · RJ45: 0</span>
+          </div>
+          <div class="card kpi-card">
+            <span class="kpi-label">Avg Inference Time</span>
+            <strong class="kpi-value" id="kpi-avg-latency">0.0 ms</strong>
+            <span class="kpi-sub">Client-side ONNX WASM</span>
+          </div>
+          <div class="card kpi-card" id="kpi-card-members" data-show-roles="admin">
+            <span class="kpi-label">Open Feedback / Accounts</span>
+            <strong class="kpi-value"><span id="kpi-feedback-count">0</span> / <span id="kpi-users-count">0</span></strong>
+            <span class="kpi-sub">Needs review / Registered users</span>
+          </div>
+          <div class="card kpi-card" id="kpi-card-myfeedback" data-show-roles="member">
+            <span class="kpi-label">My Feedback Reports</span>
+            <strong class="kpi-value" id="kpi-myfeedback-count">0</strong>
+            <span class="kpi-sub">Incorrect detections you flagged</span>
+          </div>
         </div>
-        <div class="table-responsive">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Timestamp</th>
-                <th>Image / Source</th>
-                <th>Model Used</th>
-                <th>Detected Objects</th>
-                <th>Inference Time</th>
-                <th>User</th>
-              </tr>
-            </thead>
-            <tbody id="dashboard-recent-tbody"></tbody>
-          </table>
+
+        <div class="card table-card" id="admin-panel" data-show-roles="admin">
+          <div class="card-header-row">
+            <h3>Administrator Overview</h3>
+            <button type="button" class="btn btn-xs btn-outline" data-jump-view="view-users">Manage Users →</button>
+          </div>
+          <div class="count-pills" id="admin-pills"></div>
+        </div>
+
+        <div class="card table-card">
+          <div class="card-header-row">
+            <h3 id="recent-title">My Recent Detection Activity</h3>
+            <button type="button" class="btn btn-xs btn-outline" data-jump-view="view-history">View Full History →</button>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Image / Source</th>
+                  <th>Model Used</th>
+                  <th>Detected Objects</th>
+                  <th>Inference Time</th>
+                  <th>User</th>
+                </tr>
+              </thead>
+              <tbody id="dashboard-recent-tbody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -495,10 +558,10 @@
       <div class="page-header">
         <div>
           <h1>User management</h1>
-          <p>Manage registered user accounts, roles (User / Admin), and account activation status.</p>
+          <p>Administrator only: manage accounts, roles (Member / Admin), and activation status.</p>
         </div>
         <div class="header-actions">
-          <span class="muted-small" id="users-count-label">0 registered user(s)</span>
+          <span class="muted-small" id="users-count-label">0 account(s)</span>
         </div>
       </div>
 
@@ -550,37 +613,40 @@
 
       <div id="auth-error" class="alert-banner alert-danger hidden"></div>
 
-      <form id="form-login" class="auth-form">
+      <div id="local-demo-hint" class="alert-banner alert-info hidden"></div>
+
+      <form id="form-login" class="auth-form" autocomplete="on" novalidate>
         <div class="form-group">
           <label for="login-email">Email</label>
-          <input type="email" id="login-email" class="form-control" placeholder="Gmail123@gmail.com" required />
+          <input type="email" id="login-email" class="form-control" placeholder="you@example.com" autocomplete="email" required />
         </div>
         <div class="form-group">
           <label for="login-password">Password</label>
-          <input type="password" id="login-password" class="form-control" placeholder="••••••••" required />
+          <input type="password" id="login-password" class="form-control" placeholder="••••••••" autocomplete="current-password" required />
         </div>
         <button type="submit" class="btn btn-primary btn-block">Sign In</button>
-        <button type="button" id="btn-demo-admin" class="btn btn-outline btn-block" style="margin-top:8px;">
-          Quick Sign In as Demo Admin
-        </button>
+        <p class="muted-small" style="margin-top:10px;">Or <a href="#" data-open-auth="register">create a free member account</a>. You can also keep using the site as a guest.</p>
       </form>
 
-      <form id="form-register" class="auth-form hidden">
+      <form id="form-register" class="auth-form hidden" autocomplete="on" novalidate>
         <div class="form-group">
-          <label for="reg-name">Account Name</label>
-          <input type="text" id="reg-name" class="form-control" placeholder="Name" required />
+          <label for="reg-name">Full Name</label>
+          <input type="text" id="reg-name" class="form-control" placeholder="Juan Dela Cruz" autocomplete="name" required />
         </div>
         <div class="form-group">
           <label for="reg-email">Email</label>
-          <input type="email" id="reg-email" class="form-control" placeholder="Gmail123@gmail.com" required />
+          <input type="email" id="reg-email" class="form-control" placeholder="you@example.com" autocomplete="email" required />
         </div>
         <div class="form-group">
           <label for="reg-password">Password (min 6 characters)</label>
-          <input type="password" id="reg-password" class="form-control" minlength="6" required />
+          <input type="password" id="reg-password" class="form-control" minlength="6" autocomplete="new-password" required />
         </div>
         <div class="form-group">
+          <label for="reg-confirm">Confirm Password</label>
+          <input type="password" id="reg-confirm" class="form-control" minlength="6" autocomplete="new-password" required />
         </div>
-        <button type="submit" class="btn btn-primary btn-block">Register Account</button>
+        <p class="muted-small">New accounts are created as <strong>Member</strong>. Admin access is granted only by an existing administrator.</p>
+        <button type="submit" class="btn btn-primary btn-block">Create Account</button>
       </form>
     </div>
   </div>
@@ -629,6 +695,7 @@
   <!-- Application Scripts -->
   <script src="/vendor/ort.wasm.min.js"></script>
   <script src="/config.js"></script>
+  <script src="/roles.js"></script>
   <script src="/db.js"></script>
   <script src="/detector.js"></script>
   <script src="/auth.js"></script>

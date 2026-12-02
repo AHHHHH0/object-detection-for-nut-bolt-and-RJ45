@@ -9,6 +9,10 @@
   let lastInferenceMs = 0;
 
   async function startCamera() {
+    if (!window.Roles.can("camera")) {
+      window.AuthController?.openAuthModal("login", "Sign in to use real-time camera detection.");
+      return;
+    }
     const video = document.getElementById("camera-video");
     const canvas = document.getElementById("camera-canvas");
     const statusEl = document.getElementById("camera-status");
@@ -109,6 +113,10 @@
   }
 
   async function captureSnapshot() {
+    if (!window.Roles.can("download")) {
+      window.AuthController?.openAuthModal("login", "Sign in to capture and save snapshots.");
+      return;
+    }
     const canvas = document.getElementById("camera-canvas");
     const select = document.getElementById("camera-detector-select");
     const threshold = Number(document.getElementById("camera-threshold").value);
@@ -123,7 +131,8 @@
 
     const snapName = `webcam_capture_${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
 
-    await window.DB.saveDetection({
+    try {
+      await window.DB.saveDetection({
       source_type: "camera",
       image_name: snapName,
       model_id: select.value,
@@ -136,7 +145,10 @@
       rj45_count: counts.rj45,
       avg_confidence: avgConf,
       detections_json: lastDetections
-    });
+      });
+    } catch (err) {
+      window.AppUI?.toast("Snapshot downloaded, but saving to history failed: " + err.message, "error");
+    }
 
     // Also trigger PNG download of the captured frame
     const link = document.createElement("a");

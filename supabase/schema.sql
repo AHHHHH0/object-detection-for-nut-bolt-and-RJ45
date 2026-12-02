@@ -1,47 +1,96 @@
 -- ============================================================================
 -- Supabase PostgreSQL Schema for Object Detection Website (Nut, Bolt, RJ45)
--- Student: Kurt Benedict B. Donadio | DCPET 3-3
--- Run this script inside the Supabase SQL Editor (Project -> SQL Editor -> New Query)
+-- Roles: guest (not signed in, no DB access) | member | admin
+-- Run in Supabase: Project -> SQL Editor -> New Query -> paste -> Run.
+-- Safe to re-run (idempotent) and safe to run over the older "user/admin" schema.
 -- ============================================================================
 
--- Enable UUID generation extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- ----------------------------------------------------------------------------
--- 1. PROFILES TABLE (Extends Supabase auth.users for User Management)
+-- 1. PROFILES (1-to-1 with auth.users)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   email TEXT UNIQUE NOT NULL,
-  full_name TEXT NOT NULL DEFAULT 'Student User',
-  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+  full_name TEXT NOT NULL DEFAULT 'Member',
+  role TEXT NOT NULL DEFAULT 'member',
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Automatically create a profile row whenever a new user signs up via Supabase Auth
+-- Migrate old role name 'user' -> 'member' and replace the CHECK constraint
+ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS profiles_role_check;
+UPDATE public.profiles SET role = 'member' WHERE role NOT IN ('member', 'admin');
+ALTER TABLE public.profiles ALTER COLUMN role SET DEFAULT 'member';
+ALTER TABLE public.profiles ADD CONSTRAINT profiles_role_check CHECK (role IN ('member', 'admin'));
+
+-- ----------------------------------------------------------------------------
+-- 2. HELPER FUNCTIONS (SECURITY DEFINER avoids infinite RLS recursion on profiles)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role = 'admin' AND is_active = TRUE
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_active_member()
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND is_active = TRUE
+  );
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 3. SIGN-UP TRIGGER: every new account is a MEMBER (role in metadata is ignored)
+-- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   INSERT INTO public.profiles (id, email, full_name, role)
   VALUES (
     NEW.id,
     NEW.email,
-    COALESCE(NEW.raw_user_meta_data->>'full_name', split_part(NEW.email, '@', 1)),
-    COALESCE(NEW.raw_user_meta_data->>'role', 'user')
+    COALESCE(NULLIF(NEW.raw_user_meta_data->>'full_name', ''), split_part(NEW.email, '@', 1)),
+    'member'
   )
   ON CONFLICT (id) DO NOTHING;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
+-- Non-admins can never change role / is_active / email, even on their own row
+CREATE OR REPLACE FUNCTION public.protect_profile_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NOT public.is_admin() THEN
+    NEW.role := OLD.role;
+    NEW.is_active := OLD.is_active;
+    NEW.email := OLD.email;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS protect_profile_columns ON public.profiles;
+CREATE TRIGGER protect_profile_columns
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.protect_profile_columns();
+
 -- ----------------------------------------------------------------------------
--- 2. DETECTIONS TABLE (Stores Single Upload, Batch, and Live Camera Results)
+-- 4. DETECTIONS
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.detections (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -61,13 +110,12 @@ CREATE TABLE IF NOT EXISTS public.detections (
   detections_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
 CREATE INDEX IF NOT EXISTS idx_detections_created_at ON public.detections(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_detections_model_id ON public.detections(model_id);
 CREATE INDEX IF NOT EXISTS idx_detections_user_id ON public.detections(user_id);
 
 -- ----------------------------------------------------------------------------
--- 3. FEEDBACK TABLE (Stores Incorrect Detection / False Positive Reports)
+-- 5. FEEDBACK
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.feedback (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -82,67 +130,54 @@ CREATE TABLE IF NOT EXISTS public.feedback (
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'reviewed')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
 CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON public.feedback(created_at DESC);
 
 -- ----------------------------------------------------------------------------
--- 4. ROW-LEVEL SECURITY (RLS) ACCESS POLICIES
+-- 6. ROW-LEVEL SECURITY
+--    guest  = anon key, not signed in  -> no access to any table
+--    member = own rows only
+--    admin  = all rows
 -- ----------------------------------------------------------------------------
-ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.detections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.feedback   ENABLE ROW LEVEL SECURITY;
 
--- Profiles: Authenticated users can view all profiles; users can update own profile; admins can update any profile
-CREATE POLICY "Profiles viewable by everyone"
-  ON public.profiles FOR SELECT
-  USING (TRUE);
+-- Remove the older, too-permissive policies if they exist
+DROP POLICY IF EXISTS "Profiles viewable by everyone" ON public.profiles;
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
+DROP POLICY IF EXISTS "Admins can manage all profiles" ON public.profiles;
+DROP POLICY IF EXISTS "Detections viewable by everyone" ON public.detections;
+DROP POLICY IF EXISTS "Anyone can insert detections" ON public.detections;
+DROP POLICY IF EXISTS "Owner or admin can delete detections" ON public.detections;
+DROP POLICY IF EXISTS "Feedback viewable by everyone" ON public.feedback;
+DROP POLICY IF EXISTS "Anyone can submit feedback" ON public.feedback;
+DROP POLICY IF EXISTS "Admins can update feedback" ON public.feedback;
 
-CREATE POLICY "Users can update own profile"
-  ON public.profiles FOR UPDATE
-  USING (auth.uid() = id);
+-- profiles
+CREATE POLICY "profiles_select_own_or_admin" ON public.profiles FOR SELECT TO authenticated
+  USING (auth.uid() = id OR public.is_admin());
+CREATE POLICY "profiles_update_own_name" ON public.profiles FOR UPDATE TO authenticated
+  USING (auth.uid() = id) WITH CHECK (auth.uid() = id);
+CREATE POLICY "profiles_admin_update_all" ON public.profiles FOR UPDATE TO authenticated
+  USING (public.is_admin()) WITH CHECK (public.is_admin());
 
-CREATE POLICY "Admins can manage all profiles"
-  ON public.profiles FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND p.role = 'admin'
-    )
-  );
+-- detections
+CREATE POLICY "detections_select_own_or_admin" ON public.detections FOR SELECT TO authenticated
+  USING (auth.uid() = user_id OR public.is_admin());
+CREATE POLICY "detections_insert_own" ON public.detections FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id AND public.is_active_member());
+CREATE POLICY "detections_delete_own_or_admin" ON public.detections FOR DELETE TO authenticated
+  USING (auth.uid() = user_id OR public.is_admin());
 
--- Detections: Public read for dashboard/analytics; anyone (authenticated or guest demo) can insert; owner or admin can delete
-CREATE POLICY "Detections viewable by everyone"
-  ON public.detections FOR SELECT
-  USING (TRUE);
+-- feedback
+CREATE POLICY "feedback_select_own_or_admin" ON public.feedback FOR SELECT TO authenticated
+  USING (auth.uid() = user_id OR public.is_admin());
+CREATE POLICY "feedback_insert_own" ON public.feedback FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id AND public.is_active_member());
+CREATE POLICY "feedback_admin_update" ON public.feedback FOR UPDATE TO authenticated
+  USING (public.is_admin()) WITH CHECK (public.is_admin());
 
-CREATE POLICY "Anyone can insert detections"
-  ON public.detections FOR INSERT
-  WITH CHECK (TRUE);
-
-CREATE POLICY "Owner or admin can delete detections"
-  ON public.detections FOR DELETE
-  USING (
-    auth.uid() = user_id
-    OR EXISTS (
-      SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND p.role = 'admin'
-    )
-  );
-
--- Feedback: Public read; anyone can submit feedback; admins can update status
-CREATE POLICY "Feedback viewable by everyone"
-  ON public.feedback FOR SELECT
-  USING (TRUE);
-
-CREATE POLICY "Anyone can submit feedback"
-  ON public.feedback FOR INSERT
-  WITH CHECK (TRUE);
-
-CREATE POLICY "Admins can update feedback"
-  ON public.feedback FOR UPDATE
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND p.role = 'admin'
-    )
-  );
+-- ----------------------------------------------------------------------------
+-- 7. CREATE YOUR FIRST ADMIN (run once after you have registered on the site)
+-- ----------------------------------------------------------------------------
+-- UPDATE public.profiles SET role = 'admin' WHERE email = 'your-email@example.com';

@@ -3,6 +3,7 @@
 // and Report Generation Module (analytics.js)
 
 (function () {
+  const esc = window.escapeHtml;
   let classChart = null;
   let timelineChart = null;
   let modelChart = null;
@@ -63,58 +64,101 @@
 
   // -------------------- 1. OVERVIEW DASHBOARD --------------------
   async function refreshDashboard() {
+    const role = window.Roles.get();
+    const user = window.AuthController?.getUser();
+    const titleEl = document.getElementById("dash-title");
+    const subEl = document.getElementById("dash-subtitle");
+    const roleTag = document.getElementById("dash-role-tag");
+
+    if (roleTag) {
+      roleTag.textContent = role.toUpperCase();
+      roleTag.className = `role-tag role-${role}`;
+    }
+
+    // ----- Guest: static welcome panel only (no stored data is read)
+    if (role === "guest") {
+      if (titleEl) titleEl.textContent = "Welcome, guest";
+      if (subEl) subEl.textContent = "Explore the detector and model information. Sign in to save results and unlock more tools.";
+      return;
+    }
+
+    const isAdmin = role === "admin";
+    if (titleEl) titleEl.textContent = isAdmin ? "Admin dashboard" : `Welcome back, ${user ? user.full_name.split(" ")[0] : "member"}`;
+    if (subEl) {
+      subEl.textContent = isAdmin
+        ? "System-wide summary across every user, model, detection record and feedback report."
+        : "Your personal detection activity. Only you (and administrators) can see these records.";
+    }
+    const runsLabel = document.getElementById("kpi-runs-label");
+    if (runsLabel) runsLabel.textContent = isAdmin ? "Total Detection Runs (All Users)" : "My Detection Runs";
+    const recentTitle = document.getElementById("recent-title");
+    if (recentTitle) recentTitle.textContent = isAdmin ? "Recent Activity (All Users)" : "My Recent Detection Activity";
+
     const [detections, feedback, users] = await Promise.all([
       window.DB.listDetections(),
       window.DB.listFeedback(),
-      window.DB.listUsers()
+      isAdmin ? window.DB.listUsers() : Promise.resolve([])
     ]);
 
+    const sum = (key) => detections.reduce((t, d) => t + Number(d[key] || 0), 0);
     const totalRuns = detections.length;
-    const totalObjects = detections.reduce((s, d) => s + Number(d.total_objects || 0), 0);
-    const avgLatency =
-      totalRuns > 0
-        ? (detections.reduce((s, d) => s + Number(d.inference_ms || 0), 0) / totalRuns).toFixed(1)
-        : "0.0";
-
-    const totalBolts = detections.reduce((s, d) => s + Number(d.bolt_count || 0), 0);
-    const totalNuts = detections.reduce((s, d) => s + Number(d.nut_count || 0), 0);
-    const totalRj45 = detections.reduce((s, d) => s + Number(d.rj45_count || 0), 0);
+    const totalObjects = sum("total_objects");
+    const avgLatency = totalRuns > 0 ? (sum("inference_ms") / totalRuns).toFixed(1) : "0.0";
 
     document.getElementById("kpi-total-runs").textContent = totalRuns;
     document.getElementById("kpi-total-objects").textContent = totalObjects;
     document.getElementById("kpi-avg-latency").textContent = `${avgLatency} ms`;
-    document.getElementById("kpi-feedback-count").textContent = feedback.length;
-    document.getElementById("kpi-users-count").textContent = users.length;
     document.getElementById("kpi-class-breakdown").textContent =
-      `Bolts: ${totalBolts} · Nuts: ${totalNuts} · RJ45: ${totalRj45}`;
+      `Bolts: ${sum("bolt_count")} · Nuts: ${sum("nut_count")} · RJ45: ${sum("rj45_count")}`;
+
+    if (isAdmin) {
+      document.getElementById("kpi-feedback-count").textContent = feedback.filter((f) => f.status !== "reviewed").length;
+      document.getElementById("kpi-users-count").textContent = users.length;
+
+      const active = users.filter((u) => u.is_active !== false).length;
+      const admins = users.filter((u) => u.role === "admin").length;
+      const empty = detections.filter((d) => Number(d.total_objects) === 0).length;
+      const byUser = {};
+      detections.forEach((d) => { byUser[d.user_email] = (byUser[d.user_email] || 0) + 1; });
+      const top = Object.entries(byUser).sort((a, b) => b[1] - a[1])[0];
+      const pills = document.getElementById("admin-pills");
+      if (pills) {
+        pills.innerHTML = `
+          <span class="pill pill-total">Active accounts: <strong>${active}</strong></span>
+          <span class="pill pill-total">Admins: <strong>${admins}</strong></span>
+          <span class="pill pill-total">Deactivated: <strong>${users.length - active}</strong></span>
+          <span class="pill pill-total">Runs with no objects: <strong>${empty}</strong></span>
+          <span class="pill pill-total">Most active: <strong>${top ? esc(top[0]) + " (" + top[1] + ")" : "—"}</strong></span>`;
+      }
+    } else {
+      document.getElementById("kpi-myfeedback-count").textContent = feedback.length;
+    }
 
     const recentBody = document.getElementById("dashboard-recent-tbody");
     if (!recentBody) return;
-
     if (detections.length === 0) {
       recentBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No detections logged yet. Run a sample or upload an image to populate the dashboard.</td></tr>`;
       return;
     }
-
     recentBody.innerHTML = detections
       .slice(0, 8)
       .map(
         (d) => `
         <tr>
           <td>${new Date(d.created_at).toLocaleString()}</td>
-          <td><strong>${d.image_name}</strong> <span class="badge badge-neutral">${d.source_type}</span></td>
-          <td>${d.model_title}</td>
+          <td><strong>${esc(d.image_name)}</strong> <span class="badge badge-neutral">${esc(d.source_type)}</span></td>
+          <td>${esc(d.model_title)}</td>
           <td><strong>${d.total_objects}</strong> (B:${d.bolt_count}, N:${d.nut_count}, R:${d.rj45_count})</td>
           <td>${Number(d.inference_ms).toFixed(1)} ms</td>
-          <td>${d.user_email || "guest@local"}</td>
-        </tr>
-      `
+          <td>${esc(d.user_email || "—")}</td>
+        </tr>`
       )
       .join("");
   }
 
   // -------------------- 2. DETECTION HISTORY + SEARCH & FILTERING --------------------
   async function refreshHistory() {
+    if (!window.Roles.can("saveRecords")) return;
     const detections = await window.DB.listDetections();
     const tbody = document.getElementById("history-tbody");
     const summaryEl = document.getElementById("history-filter-summary");
@@ -152,9 +196,9 @@
         (d) => `
         <tr>
           <td>${new Date(d.created_at).toLocaleString()}</td>
-          <td><strong>${d.image_name}</strong></td>
-          <td><span class="badge badge-neutral">${d.source_type}</span></td>
-          <td>${d.model_title}</td>
+          <td><strong>${esc(d.image_name)}</strong>${window.Roles.can("viewAll") ? `<div class="muted-small">${esc(d.user_email)}</div>` : ""}</td>
+          <td><span class="badge badge-neutral">${esc(d.source_type)}</span></td>
+          <td>${esc(d.model_title)}</td>
           <td>${d.confidence_threshold}%</td>
           <td>
             <strong>${d.total_objects}</strong>
@@ -163,10 +207,10 @@
           <td>${Number(d.inference_ms).toFixed(1)} ms</td>
           <td class="action-cell">
             <button type="button" class="btn btn-xs btn-outline hist-flag-btn"
-              data-id="${d.id}" data-img="${d.image_name}" data-model="${d.model_title}">
+              data-id="${esc(d.id)}" data-img="${esc(d.image_name)}" data-model="${esc(d.model_title)}">
               Flag
             </button>
-            <button type="button" class="btn btn-xs btn-danger hist-del-btn" data-id="${d.id}">
+            <button type="button" class="btn btn-xs btn-danger hist-del-btn" data-id="${esc(d.id)}">
               Delete
             </button>
           </td>
@@ -187,8 +231,12 @@
 
     tbody.querySelectorAll(".hist-del-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await window.DB.deleteDetection(btn.dataset.id);
-        window.AppUI.toast("Detection record deleted.", "info");
+        try {
+          await window.DB.deleteDetection(btn.dataset.id);
+          window.AppUI.toast("Detection record deleted.", "info");
+        } catch (err) {
+          window.AppUI.toast(err.message, "error");
+        }
         refreshHistory();
         refreshDashboard();
       });
@@ -197,7 +245,7 @@
 
   // -------------------- 3. DETECTION ANALYTICS (CHART.JS) --------------------
   async function refreshAnalytics() {
-    if (typeof Chart === "undefined") return;
+    if (typeof Chart === "undefined" || !window.Roles.can("saveRecords")) return;
     const [detections, feedback] = await Promise.all([
       window.DB.listDetections(),
       window.DB.listFeedback()
@@ -235,7 +283,7 @@
       timelineChart = new Chart(ctxTime, {
         type: "bar",
         data: {
-          labels: recent.map((d) => d.image_name.slice(0, 14)),
+          labels: recent.map((d) => String(d.image_name).slice(0, 14)),
           datasets: [
             {
               label: "Bolts",
@@ -322,15 +370,17 @@
             (f) => `
             <tr>
               <td>${new Date(f.created_at).toLocaleString()}</td>
-              <td><strong>${f.image_name}</strong></td>
-              <td>${f.model_title}</td>
-              <td><span class="badge badge-warn">${f.feedback_type}</span> (Expected: <strong>${f.expected_class}</strong>)</td>
-              <td>${f.notes || "-"}</td>
+              <td><strong>${esc(f.image_name)}</strong>${window.Roles.can("viewAll") ? `<div class="muted-small">${esc(f.user_email)}</div>` : ""}</td>
+              <td>${esc(f.model_title)}</td>
+              <td><span class="badge badge-warn">${esc(f.feedback_type)}</span> (Expected: <strong>${esc(f.expected_class)}</strong>)</td>
+              <td>${esc(f.notes || "-")}</td>
               <td>
                 ${
                   f.status === "reviewed"
                     ? `<span class="badge badge-success">Reviewed</span>`
-                    : `<button type="button" class="btn btn-xs btn-outline fb-review-btn" data-id="${f.id}">Mark Reviewed</button>`
+                    : !window.Roles.can("reviewFeedback")
+                    ? `<span class="badge badge-warn">Open</span>`
+                    : `<button type="button" class="btn btn-xs btn-outline fb-review-btn" data-id="${esc(f.id)}">Mark Reviewed</button>`
                 }
               </td>
             </tr>
@@ -340,9 +390,13 @@
 
         fbBody.querySelectorAll(".fb-review-btn").forEach((btn) => {
           btn.addEventListener("click", async () => {
-            await window.DB.markFeedbackReviewed(btn.dataset.id);
-            window.AppUI.toast("Feedback marked as reviewed.", "success");
-            refreshAnalytics();
+            try {
+              await window.DB.markFeedbackReviewed(btn.dataset.id);
+              window.AppUI.toast("Feedback marked as reviewed.", "success");
+              refreshAnalytics();
+            } catch (err) {
+              window.AppUI.toast(err.message, "error");
+            }
           });
         });
       }
@@ -410,6 +464,11 @@
 
   // -------------------- 5. REPORT GENERATION (PRINTABLE HTML/PDF REPORT) --------------------
   async function generateSystemReport() {
+    if (!window.Roles.can("report")) {
+      window.AuthController?.openAuthModal("login", "Sign in to generate reports.");
+      return;
+    }
+    const scopeLabel = window.Roles.can("viewAll") ? "All users (administrator report)" : "My records only";
     const detections = await window.DB.listDetections();
     const feedback = await window.DB.listFeedback();
     const user = window.AuthController?.getUser();
@@ -446,7 +505,8 @@
   <h1>Object Detection Inspection & Analytics Report</h1>
   <div class="meta">
     <div><strong>Project:</strong> Object Detection Website for Nut, Bolt, and RJ45 Plug (YOLO11n ONNX)</div>
-    <div><strong>Generated By:</strong> ${user ? `${user.full_name} (${user.email})` : "Kurt Benedict B. Donadio (DCPET 3-3)"}</div>
+    <div><strong>Generated By:</strong> ${user ? esc(`${user.full_name} (${user.email}) - ${user.role}`) : "—"}</div>
+    <div><strong>Data Scope:</strong> ${scopeLabel}</div>
     <div><strong>Generated At:</strong> ${new Date().toLocaleString()}</div>
     <div><strong>Deployed URL:</strong> https://object-detection-for-nut-bolt-and-r.vercel.app/</div>
   </div>
@@ -478,8 +538,8 @@
           (d) => `
         <tr>
           <td>${new Date(d.created_at).toLocaleString()}</td>
-          <td>${d.image_name} (${d.source_type})</td>
-          <td>${d.model_title}</td>
+          <td>${esc(d.image_name)} (${esc(d.source_type)})</td>
+          <td>${esc(d.model_title)}</td>
           <td>${d.confidence_threshold}%</td>
           <td>${d.total_objects} (${d.bolt_count} / ${d.nut_count} / ${d.rj45_count})</td>
           <td>${Number(d.inference_ms).toFixed(1)} ms</td>
