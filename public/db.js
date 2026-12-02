@@ -111,7 +111,9 @@
       if (client) {
         const { data } = await client.auth.getUser();
         if (!data || !data.user) return null;
-        const { data: profile } = await client.from("profiles").select("*").eq("id", data.user.id).maybeSingle();
+        const { data: profile, error: profileError } = await client.from("profiles").select("*").eq("id", data.user.id).maybeSingle();
+window.DB.lastProfileError = profileError ? profileError.message : (profile ? null : "No profile row found for this login.");
+if (window.DB.lastProfileError) console.error("[profiles] could not load your role:", window.DB.lastProfileError);
         if (profile && profile.is_active === false) {
           await client.auth.signOut();
           return null;
