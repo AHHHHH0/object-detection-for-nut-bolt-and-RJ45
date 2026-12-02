@@ -224,7 +224,9 @@
     renderAuthBar();
     applyAccess();
     renderDemoHint();
-
+        if (currentUser && window.DB.lastProfileError) {
+      window.AppUI?.toast("Could not read your role from the database (" + window.DB.lastProfileError + "). Showing Member access.", "error");
+    }
     document.getElementById("btn-close-auth")?.addEventListener("click", closeAuthModal);
     document.getElementById("auth-modal")?.addEventListener("click", (e) => {
       if (e.target.id === "auth-modal") closeAuthModal();
